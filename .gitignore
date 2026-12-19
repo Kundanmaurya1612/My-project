@@ -1,0 +1,9 @@
+# Ignore folders (end with a slash)
+node_modules/
+__pycache__/
+.venv/
+
+# Ignore specific files or extensions
+.env
+*.log
+.DS_Store
