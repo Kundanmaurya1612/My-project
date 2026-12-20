@@ -3,9 +3,15 @@ import { useEffect, useMemo, useState } from "react";
 import "./index.css";
 
 const API = "http://localhost:5000/api/tasks";
+const AUTH_API = "http://localhost:5000/api/auth";
 
 function App() {
   const [tasks, setTasks] = useState([]);
+  const [user, setUser] = useState(null);
+  const [authMode, setAuthMode] = useState("login");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [title, setTitle] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -16,8 +22,13 @@ function App() {
   async function fetchTasks() {
     try {
       setError("");
-      const response = await fetch(API);
+      const response = await fetch(API, { credentials: "include" });
 
+      if (response.status === 401) {
+        setUser(null);
+        setTasks([]);
+        return;
+      }
       if (!response.ok) throw new Error("Failed to load tasks");
 
       const data = await response.json();
@@ -30,8 +41,67 @@ function App() {
   }
 
   useEffect(() => {
-    fetchTasks();
+    async function restoreSession() {
+      try {
+        const response = await fetch(`${AUTH_API}/me`, {
+          credentials: "include",
+        });
+        if (response.status === 401) return;
+        if (!response.ok) throw new Error("Failed to restore session");
+
+        setUser(await response.json());
+        await fetchTasks();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    restoreSession();
   }, []);
+
+  async function submitAuth(e) {
+    e.preventDefault();
+
+    try {
+      setAuthSubmitting(true);
+      setError("");
+      const action = authMode === "register" ? "register" : "login";
+      const response = await fetch(`${AUTH_API}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) throw new Error(result.error || "Authentication failed");
+
+      setUser(result);
+      setPassword("");
+      await fetchTasks();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAuthSubmitting(false);
+      setLoading(false);
+    }
+  }
+
+  async function logout() {
+    try {
+      const response = await fetch(`${AUTH_API}/logout`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to log out");
+      setUser(null);
+      setTasks([]);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   // Statistics
   const completed = tasks.filter(task => task.completed).length;
@@ -66,6 +136,7 @@ function App() {
       const response = await fetch(API, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ title: title.trim() }),
       });
 
@@ -90,6 +161,7 @@ function App() {
       const response = await fetch(`${API}/${task.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           completed: !task.completed,
         }),
@@ -116,6 +188,7 @@ function App() {
 
       const response = await fetch(`${API}/${id}`, {
         method: "DELETE",
+        credentials: "include",
       });
 
       if (!response.ok) throw new Error("Could not delete task");
@@ -139,8 +212,70 @@ function App() {
             Stay focused. Keep making progress.
           </p>
         </div>
+        {user && (
+          <div className="account">
+            <span>Signed in as {user.username}</span>
+            <button type="button" onClick={logout}>Log out</button>
+          </div>
+        )}
       </header>
 
+      {error && (
+        <div className="error">
+          {error}
+          {user && <button onClick={fetchTasks}>Retry</button>}
+        </div>
+      )}
+
+      {loading ? (
+        <p className="empty">Loading your workspace...</p>
+      ) : !user ? (
+        <section className="auth-section">
+          <h2>
+            {authMode === "register" ? "Create your account" : "Welcome back"}
+          </h2>
+          <form className="auth-form" onSubmit={submitAuth}>
+            <input
+              autoComplete="username"
+              value={username}
+              onChange={e => setUsername(e.target.value)}
+              placeholder="Username"
+              required
+            />
+            <input
+              autoComplete={
+                authMode === "register" ? "new-password" : "current-password"
+              }
+              type="password"
+              minLength={authMode === "register" ? 8 : undefined}
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder="Password"
+              required
+            />
+            <button type="submit" disabled={authSubmitting}>
+              {authSubmitting
+                ? "Please wait..."
+                : authMode === "register"
+                  ? "Create account"
+                  : "Log in"}
+            </button>
+          </form>
+          <button
+            className="auth-switch"
+            type="button"
+            onClick={() => {
+              setAuthMode(authMode === "register" ? "login" : "register");
+              setError("");
+            }}
+          >
+            {authMode === "register"
+              ? "Already have an account? Log in"
+              : "Need an account? Register"}
+          </button>
+        </section>
+      ) : (
+      <>
       {/* Statistics */}
       <section className="stats">
         <div className="stat-card">
@@ -197,16 +332,7 @@ function App() {
       <section className="task-section">
         <h3>Your Tasks</h3>
 
-        {error && (
-          <div className="error">
-            {error}
-            <button onClick={fetchTasks}>Retry</button>
-          </div>
-        )}
-
-        {loading ? (
-          <p className="empty">Loading tasks...</p>
-        ) : filteredTasks.length === 0 ? (
+        {filteredTasks.length === 0 ? (
           <p className="empty">No matching tasks found.</p>
         ) : (
           filteredTasks.map(task => (
@@ -237,6 +363,8 @@ function App() {
       <footer>
         Built with React + Flask + SQLite
       </footer>
+      </>
+      )}
 
     </main>
   );
